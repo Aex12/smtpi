@@ -1,4 +1,4 @@
 [workspace]
 
-members = ["smtp-protocol", "smtpi"]
+members = ["smtpico"]
 resolver = "2"

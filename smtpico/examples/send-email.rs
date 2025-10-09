@@ -51,8 +51,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let start = std::time::Instant::now();
 
-    let emails_to_send = 5000;
-    let concurrency_limit = 200;
+    let emails_to_send = 50000;
+    let concurrency_limit = 100;
+
     let semaphore = Arc::new(Semaphore::new(concurrency_limit));
     println!("Sending {emails_to_send} emails with {concurrency_limit} concurrency limit...");
 
@@ -80,6 +81,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         "Avg: {:.2} emails/sec",
         emails_to_send as f64 / duration.as_secs_f64()
     );
+
+    mailer.shutdown().await;
 
     Ok(())
 }

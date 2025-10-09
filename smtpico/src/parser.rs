@@ -1,4 +1,4 @@
-use nom::branch::alt;
+use nom::branch::{Alt, alt};
 use nom::bytes::complete::{is_not, tag, tag_no_case, take_while1};
 use nom::character::{is_alphanumeric, is_digit};
 use nom::combinator::{map, map_res, value};
@@ -11,7 +11,7 @@ use thiserror::Error;
 
 // Smtp commands sent by the client
 #[derive(Debug, Clone)]
-pub enum ClientCmd {
+pub enum Cmd {
     Ehlo {
         domain: String,
     },
@@ -42,6 +42,28 @@ pub enum ClientCmd {
     },
     AuthLoginEmpty,
     AuthPlainEmpty,
+    EndOfData,
+}
+
+impl Cmd {
+    // Parse a line from the client
+    pub fn parse(line: &[u8]) -> Result<Cmd, ParseError> {
+        Self::parse_choice(
+            (
+                helo, ehlo, mail, rcpt, data, rset, quit, vrfy, noop, starttls, auth,
+            ),
+            line,
+        )
+    }
+
+    pub fn parse_choice<'a, List>(list: List, buf: &'a [u8]) -> Result<Cmd, ParseError>
+    where
+        List: Alt<&'a [u8], Cmd, nom::error::Error<&'a [u8]>>,
+    {
+        terminated(alt(list), tag(b"\r\n"))(buf)
+            .map_err(|e| e.into())
+            .map(|r| r.1)
+    }
 }
 
 #[derive(Error, Debug)]
@@ -52,6 +74,15 @@ pub enum ParseError {
     SyntaxError,
 }
 
+impl From<nom::Err<nom::error::Error<&[u8]>>> for ParseError {
+    fn from(e: nom::Err<nom::error::Error<&[u8]>>) -> Self {
+        match e {
+            nom::Err::Incomplete(_) => ParseError::MissingParameter,
+            nom::Err::Error(_) => ParseError::SyntaxError,
+            nom::Err::Failure(_) => ParseError::SyntaxError,
+        }
+    }
+}
 pub struct Credentials {
     pub authorization_id: String,
     pub authentication_id: String,
@@ -60,15 +91,6 @@ pub struct Credentials {
 
 //----- Parser -----------------------------------------------------------------
 
-// Parse a line from the client
-pub fn parse(line: &[u8]) -> Result<ClientCmd, ParseError> {
-    command(line).map(|r| r.1).map_err(|e| match e {
-        nom::Err::Incomplete(_) => ParseError::MissingParameter,
-        nom::Err::Error(_) => ParseError::SyntaxError,
-        nom::Err::Failure(_) => ParseError::SyntaxError,
-    })
-}
-
 // Parse an authentication response from the client
 pub fn parse_auth_response(line: &[u8]) -> Result<&[u8], ParseError> {
     auth_response(line)
@@ -76,29 +98,20 @@ pub fn parse_auth_response(line: &[u8]) -> Result<&[u8], ParseError> {
         .map_err(|_| ParseError::SyntaxError)
 }
 
-fn command(buf: &[u8]) -> IResult<&[u8], ClientCmd> {
-    terminated(
-        alt((
-            helo, ehlo, mail, rcpt, data, rset, quit, vrfy, noop, starttls, auth,
-        )),
-        tag(b"\r\n"),
-    )(buf)
-}
-
 fn hello_domain(buf: &[u8]) -> IResult<&[u8], &str> {
     map_res(is_not(b" \t\r\n" as &[u8]), str::from_utf8)(buf)
 }
 
-fn helo(buf: &[u8]) -> IResult<&[u8], ClientCmd> {
+pub fn helo(buf: &[u8]) -> IResult<&[u8], Cmd> {
     let parse_domain = preceded(cmd(b"helo"), hello_domain);
-    map(parse_domain, |domain| ClientCmd::Helo {
+    map(parse_domain, |domain| Cmd::Helo {
         domain: domain.to_owned(),
     })(buf)
 }
 
-fn ehlo(buf: &[u8]) -> IResult<&[u8], ClientCmd> {
+pub fn ehlo(buf: &[u8]) -> IResult<&[u8], Cmd> {
     let parse_domain = preceded(cmd(b"ehlo"), hello_domain);
-    map(parse_domain, |domain| ClientCmd::Ehlo {
+    map(parse_domain, |domain| Cmd::Ehlo {
         domain: domain.to_owned(),
     })(buf)
 }
@@ -141,49 +154,49 @@ fn body_eq_8bit_and_message_size(buf: &[u8]) -> IResult<&[u8], (bool, Option<usi
     ))(buf)
 }
 
-fn mail(buf: &[u8]) -> IResult<&[u8], ClientCmd> {
+pub fn mail(buf: &[u8]) -> IResult<&[u8], Cmd> {
     let preamble = pair(cmd(b"mail"), tag_no_case(b"from:<"));
     let mail_path_parser = preceded(preamble, mail_path);
     let parser = separated_pair(mail_path_parser, tag(b">"), body_eq_8bit_and_message_size);
-    map(parser, |(reverse_path, (is8bit, size))| ClientCmd::Mail {
+    map(parser, |(reverse_path, (is8bit, size))| Cmd::Mail {
         reverse_path: reverse_path.to_owned(),
         is8bit,
         size,
     })(buf)
 }
 
-fn rcpt(buf: &[u8]) -> IResult<&[u8], ClientCmd> {
+pub fn rcpt(buf: &[u8]) -> IResult<&[u8], Cmd> {
     let preamble = pair(cmd(b"rcpt"), tag_no_case(b"to:<"));
     let mail_path_parser = preceded(preamble, mail_path);
     let parser = terminated(mail_path_parser, tag(b">"));
-    map(parser, |path| ClientCmd::Rcpt {
+    map(parser, |path| Cmd::Rcpt {
         forward_path: path.to_owned(),
     })(buf)
 }
 
-fn data(buf: &[u8]) -> IResult<&[u8], ClientCmd> {
-    value(ClientCmd::Data, tag_no_case(b"data"))(buf)
+pub fn data(buf: &[u8]) -> IResult<&[u8], Cmd> {
+    value(Cmd::Data, tag_no_case(b"data"))(buf)
 }
 
-fn rset(buf: &[u8]) -> IResult<&[u8], ClientCmd> {
-    value(ClientCmd::Rset, tag_no_case(b"rset"))(buf)
+pub fn rset(buf: &[u8]) -> IResult<&[u8], Cmd> {
+    value(Cmd::Rset, tag_no_case(b"rset"))(buf)
 }
 
-fn quit(buf: &[u8]) -> IResult<&[u8], ClientCmd> {
-    value(ClientCmd::Quit, tag_no_case(b"quit"))(buf)
+pub fn quit(buf: &[u8]) -> IResult<&[u8], Cmd> {
+    value(Cmd::Quit, tag_no_case(b"quit"))(buf)
 }
 
-fn vrfy(buf: &[u8]) -> IResult<&[u8], ClientCmd> {
+pub fn vrfy(buf: &[u8]) -> IResult<&[u8], Cmd> {
     let preamble = preceded(cmd(b"vrfy"), take_all);
-    value(ClientCmd::Vrfy, preamble)(buf)
+    value(Cmd::Vrfy, preamble)(buf)
 }
 
-fn noop(buf: &[u8]) -> IResult<&[u8], ClientCmd> {
-    value(ClientCmd::Noop, tag_no_case(b"noop"))(buf)
+pub fn noop(buf: &[u8]) -> IResult<&[u8], Cmd> {
+    value(Cmd::Noop, tag_no_case(b"noop"))(buf)
 }
 
-fn starttls(buf: &[u8]) -> IResult<&[u8], ClientCmd> {
-    value(ClientCmd::StartTls, tag_no_case(b"starttls"))(buf)
+pub fn starttls(buf: &[u8]) -> IResult<&[u8], Cmd> {
+    value(Cmd::StartTls, tag_no_case(b"starttls"))(buf)
 }
 
 fn is_base64(chr: u8) -> bool {
@@ -202,17 +215,17 @@ fn empty(buf: &[u8]) -> IResult<&[u8], &[u8]> {
     Ok((buf, b"" as &[u8]))
 }
 
-fn auth_plain(buf: &[u8]) -> IResult<&[u8], ClientCmd> {
+fn auth_plain(buf: &[u8]) -> IResult<&[u8], Cmd> {
     let parser = preceded(tag_no_case(b"plain"), alt((auth_initial, empty)));
     map(parser, sasl_plain_cmd)(buf)
 }
 
-fn auth_login(buf: &[u8]) -> IResult<&[u8], ClientCmd> {
+fn auth_login(buf: &[u8]) -> IResult<&[u8], Cmd> {
     let parser = preceded(tag_no_case(b"login"), alt((auth_initial, empty)));
     map(parser, sasl_login_cmd)(buf)
 }
 
-fn auth(buf: &[u8]) -> IResult<&[u8], ClientCmd> {
+pub fn auth(buf: &[u8]) -> IResult<&[u8], Cmd> {
     preceded(cmd(b"auth"), alt((auth_plain, auth_login)))(buf)
 }
 
@@ -230,12 +243,12 @@ fn space(buf: &[u8]) -> IResult<&[u8], &[u8]> {
     take_while1(|b| b == b' ')(buf)
 }
 
-fn sasl_plain_cmd(param: &[u8]) -> ClientCmd {
+fn sasl_plain_cmd(param: &[u8]) -> Cmd {
     if param.is_empty() {
-        ClientCmd::AuthPlainEmpty
+        Cmd::AuthPlainEmpty
     } else {
         let creds = decode_sasl_plain(param);
-        ClientCmd::AuthPlain {
+        Cmd::AuthPlain {
             authorization_id: creds.authorization_id,
             authentication_id: creds.authentication_id,
             password: creds.password,
@@ -243,11 +256,11 @@ fn sasl_plain_cmd(param: &[u8]) -> ClientCmd {
     }
 }
 
-fn sasl_login_cmd(param: &[u8]) -> ClientCmd {
+fn sasl_login_cmd(param: &[u8]) -> Cmd {
     if param.is_empty() {
-        ClientCmd::AuthLoginEmpty
+        Cmd::AuthLoginEmpty
     } else {
-        ClientCmd::AuthLogin {
+        Cmd::AuthLogin {
             username: decode_sasl_login(param),
         }
     }
@@ -297,9 +310,9 @@ mod tests {
 
     #[test]
     fn auth_initial_plain() {
-        let res = parse(b"auth plain dGVzdAB0ZXN0ADEyMzQ=\r\n");
+        let res = Cmd::parse(b"auth plain dGVzdAB0ZXN0ADEyMzQ=\r\n");
         match res {
-            Ok(ClientCmd::AuthPlain {
+            Ok(Cmd::AuthPlain {
                 authorization_id,
                 authentication_id,
                 password,
@@ -314,9 +327,9 @@ mod tests {
 
     #[test]
     fn auth_initial_login() {
-        let res = parse(b"auth login ZHVtbXk=\r\n");
+        let res = Cmd::parse(b"auth login ZHVtbXk=\r\n");
         match res {
-            Ok(ClientCmd::AuthLogin { username }) => {
+            Ok(Cmd::AuthLogin { username }) => {
                 assert_eq!(username, "dummy");
             }
             _ => panic!("Auth login with initial response incorrectly parsed"),
@@ -325,18 +338,18 @@ mod tests {
 
     #[test]
     fn auth_empty_plain() {
-        let res = parse(b"auth plain\r\n");
+        let res = Cmd::parse(b"auth plain\r\n");
         match res {
-            Ok(ClientCmd::AuthPlainEmpty) => {}
+            Ok(Cmd::AuthPlainEmpty) => {}
             _ => panic!("Auth plain without initial response incorrectly parsed"),
         };
     }
 
     #[test]
     fn auth_empty_login() {
-        let res = parse(b"auth login\r\n");
+        let res = Cmd::parse(b"auth login\r\n");
         match res {
-            Ok(ClientCmd::AuthLoginEmpty) => {}
+            Ok(Cmd::AuthLoginEmpty) => {}
             _ => panic!("Auth login without initial response incorrectly parsed"),
         };
     }

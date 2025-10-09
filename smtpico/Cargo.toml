@@ -1,0 +1,27 @@
+[package]
+name = "smtpico"
+version = "0.1.0"
+edition = "2024"
+authors = ["Alejandro Caston <alexcastonmolero@gmail.com>"]
+repository = 'https://github.com/Aex12/smtpi'
+
+[dependencies]
+nom = "7"
+base64 = "0.22"
+thiserror = "2"
+log = "0.4"
+
+[dev-dependencies]
+env_logger = "0.11"
+rustls = { version = "0.23" }
+rustls-pemfile = { version = "2" }
+tokio-rustls = { version = "0.26" }
+tokio = { version = "1.47", features = ["full"] }
+lettre = { version = "0.11", default-features = false, features = [
+    "builder",
+    "hostname",
+    "smtp-transport",
+    "rustls",
+    "tokio1-rustls",
+    "tokio1-rustls-tls",
+] }

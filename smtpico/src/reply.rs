@@ -51,6 +51,13 @@ impl Reply {
         }
     }
 
+    pub fn greeting(domain: &str) -> Self {
+        Self::single(
+            220,
+            format!("{} Simple Mail Transfer Service Ready", domain),
+        )
+    }
+
     pub fn write_to<W: std::io::Write>(&self, buf: &mut W) -> std::io::Result<()> {
         match &self.content {
             ReplyContent::Fixed(text) => {

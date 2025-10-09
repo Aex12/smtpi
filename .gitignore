@@ -1,1 +1,3 @@
 target/
+smtp.crt
+smtp.key

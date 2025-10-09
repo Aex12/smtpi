@@ -1028,26 +1028,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03"
 
 [[package]]
-name = "smtp-protocol"
+name = "smtpico"
 version = "0.1.0"
 dependencies = [
  "base64",
- "log",
- "nom 7.1.3",
- "thiserror",
-]
-
-[[package]]
-name = "smtpi"
-version = "0.1.0"
-dependencies = [
- "cfg-if",
  "env_logger",
  "lettre",
  "log",
+ "nom 7.1.3",
  "rustls",
  "rustls-pemfile",
- "smtp-protocol",
  "thiserror",
  "tokio",
  "tokio-rustls",
